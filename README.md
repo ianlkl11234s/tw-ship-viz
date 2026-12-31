@@ -1,187 +1,77 @@
-# Ship GIS — 台灣海域船舶動態視覺化平台
+# Taiwan Ship Traffic
 
-台灣周邊海域 AIS（自動識別系統）船舶動態的即時 GIS 視覺化平台，資料來源為航港局 AIS 系統（AWS S3）。
+**Replay how ships moved through the waters around Taiwan.**
 
-## 功能
+The map reads AIS signals (the position reports that ships broadcast) and plays them back over time. In the app it is called "Mini Taiwan - Waters", and the interface is in Chinese.
 
-### 五種視覺化模式
+**English** · [繁體中文](README.zh-TW.md) · [Report a problem](https://github.com/ianlkl11234s/tw-ship-viz/issues)
 
-| 模式 | Layer | 說明 |
-|------|-------|------|
-| 軌跡動畫 | TripsLayer | 船舶移動軌跡，速度色彩編碼，GPU shader 驅動 |
-| 密度熱區 | ScreenGridLayer | 格網密度分布 |
-| 六角網格 | HexagonLayer | 六角形 binning 密度圖 |
-| 熱力圖 | MapLibre heatmap | 原生 heatmap layer，雙 slot cross-fade |
-| 軌跡查詢 | PathLayer | 單船/多船歷史軌跡（需後端 API） |
+This is an earlier experiment, and it has no public website. To see ships around Taiwan on a live map, use [Mini Taiwan Pulse](https://mini-taiwan-pulse.itsmigu.com/?lang=en) ([code](https://github.com/ianlkl11234s/mini-taiwan-pulse)).
 
-### 互動功能
+## What you can do
 
-- 播放/暫停、速度控制（1x/2x/4x/8x）
-- 時間軸拖曳（TripsLayer.currentTime = shader uniform，零延遲）
-- 鍵盤快捷鍵（Space=播放, 左右箭頭=逐幀）
-- 10 種船舶類型 checkbox 篩選（全模式皆有效）
-- 日間/夜間主題自動切換 + 手動選擇
-- 4 種軌跡配色方案
-- 船舶點選 → 資訊卡片 + 完整軌跡 + 相機追蹤
-- 277 座港口標示 + 圍欄半徑
-- AIS 訊號中斷 4hr+ 自動斷開軌跡（虛線=推測航段，8hr+ 完全斷開）
+- **Play ship tracks**: watch ships move, at 1x to 8x speed, or drag the timeline.
+- **See where ships gather**: switch to a grid, hexagon or heat map view.
+- **Filter**: by 10 ship types, such as fishing boats, cargo ships and tankers.
+- **Follow one ship**: select it to see its track and keep the camera on it.
+- **Find ports**: 277 ports, each with the circle used to detect a ship staying in port.
+- **Change the look**: day or night map, and four color sets for tracks.
 
-## 技術架構
+## Before you use it
 
-```
-AWS S3 (航港局 AIS 原始資料)
-  ↓ import_to_db.py（增量匯入）
-SQLite (~2GB, 索引優化)
-  ↓ generate_arrow.py（地理感知切段）
-Arrow IPC
-  ├── trajectory.arrow  → 軌跡動畫
-  └── positions.arrow   → 密度/六角/熱力圖
-       ↓
-FastAPI (查詢 API + 靜態檔案)  ←→  前端 (Vite + deck.gl + MapLibre)
-```
+- **No ship data is included.** You need your own.
+- **Lines between points are estimates.** When you show one ship's track, a dashed line covers a signal gap of 4 to 8 hours. Longer gaps are left blank.
+- **Some tracks are cut on purpose.** For example, when the speed is impossibly high or the line would cross Taiwan's main island.
 
-| 元件 | 技術 |
-|------|------|
-| 前端 | Vite + MapLibre GL JS + deck.gl 9.x + Apache Arrow |
-| 後端 | FastAPI + SQLite（唯讀模式） |
-| 排程 | Cron（每日 07:00 台灣時間更新） |
-| 部署 | Docker Compose / Zeabur |
+Don't use this app for navigation or safety decisions.
 
-## 快速開始
+## Where the data comes from
 
-### 環境需求
+| Data | Source |
+|---|---|
+| Ship positions | AIS data from Taiwan's Maritime and Port Bureau |
+| Ports | TDX (Ministry of Transportation and Communications) and the Ministry of Agriculture |
+| Base map | CARTO |
 
-- Python 3.12+
-- Node.js 20+
-- AWS S3 存取權限
+## How it works
 
-### 安裝與執行
+- **Cut tracks that can't be real**: joining raw points can draw ships across mountains. The script [starts a new track](scripts/generate_arrow.py) when the speed passes 45 knots, the line crosses land, or a ship has stayed in a port for more than an hour.
+- **Fewer points for idle ships**: a stopped ship repeats almost the same position. The script [keeps only the slow points next to movement](scripts/generate_arrow.py), such as arriving and leaving.
+- **Process more than fits in memory at once**: the script [handles one 10-minute step, then one ship, at a time](scripts/generate_arrow.py). It saves the result as Apache Arrow, a compact table format that the browser reads directly.
+- **Smooth playback**: the track data stays on the graphics card, and [each frame changes only the current time](frontend/src/layers/trips.js). The other views [redraw only when the 10-minute step or your filter changes](frontend/src/main.js).
+- **A heat map that fades instead of flashing**: the app keeps [two heat map layers](frontend/src/layers/heatmap.js). It loads the next step into the hidden one, then cross-fades.
+
+## Run it on your computer
+
+You need Python 3.12 or later, [Node.js](https://nodejs.org) 20 or later, and AIS files in your own Amazon S3 storage (or a compatible service). The scripts expect paths like `ship_ais/year/month/day/ship_ais_HHMM.json`. We don't share our storage. **Without data, the page stays on its loading screen.** The collector that fetches these positions is part of [GIS Data Collectors](https://github.com/ianlkl11234s/gis-data-collectors).
 
 ```bash
-# 1. 環境設定
+git clone --depth 1 https://github.com/ianlkl11234s/tw-ship-viz.git
+cd tw-ship-viz
 cp .env.example .env
-# 編輯 .env 填入 S3 憑證
-
-# 2. 安裝依賴
 pip3 install -r scripts/requirements.txt
-cd frontend && npm install && cd ..
-
-# 3. 匯入資料 + 產出 Arrow
 python3 scripts/import_to_db.py --days 14
-python3 scripts/optimize_db.py            # 一次性索引優化
+python3 scripts/optimize_db.py
 python3 scripts/generate_arrow.py --days 14
-
-# 4. 啟動
-# Terminal 1: API
-uvicorn api.main:app --reload --port 8000
-# Terminal 2: 前端
-cd frontend && npm run dev
+uvicorn api.main:app --port 8000
 ```
 
-開啟 http://localhost:3000 即可使用。
-
-### 日常資料更新
+Before the import step, put your storage settings in `.env`. Then open a second terminal in the same folder:
 
 ```bash
-python3 scripts/import_to_db.py --incremental && python3 scripts/generate_arrow.py --days 14
+cd frontend
+npm ci
+npm run dev
 ```
 
-## 部署
+Open http://localhost:3000.
 
-### Docker Compose（自架推薦）
+Built with MapLibre GL JS, deck.gl, Apache Arrow, Vite, FastAPI and SQLite. For the data pipeline and deployment, see the [technical guide](docs/TECHNICAL.md) (in Chinese).
 
-```bash
-cp .env.example .env    # 填入 S3 憑證
-docker compose up -d
-```
+## License
 
-| 服務 | 說明 | Port |
-|------|------|------|
-| `frontend` | Nginx（靜態 + API 反向代理） | 3000（可配置） |
-| `api` | FastAPI 查詢 API | 8000（內部） |
-| `scheduler` | Cron 每日 07:00 自動更新 | — |
+This repository doesn't have a license yet. You can read the code, but please [ask first](https://github.com/ianlkl11234s/tw-ship-viz/issues) if you want to reuse it.
 
-| Volume | 用途 |
-|--------|------|
-| `db-data` | SQLite 資料庫（api + scheduler 共用） |
-| `arrow-data` | Arrow IPC 檔案（scheduler 產出，frontend 讀取） |
+---
 
-### Zeabur 部署
-
-專案根目錄包含統一 `Dockerfile`，支援 Zeabur 一鍵部署（前端 + API + 排程合一）。
-
-**步驟：**
-
-1. 在 Zeabur 建立專案，連結 Git repo
-2. 設定環境變數（見下方）
-3. 掛載持久儲存到 `/app/data`（SQLite 資料庫）
-4. 部署即自動 build + 啟動
-
-**必須設定的環境變數：**
-
-| 變數 | 說明 |
-|------|------|
-| `S3_BUCKET` | S3 Bucket 名稱 |
-| `S3_REGION` | S3 區域（如 `ap-northeast-1`） |
-| `S3_ACCESS_KEY` | AWS Access Key |
-| `S3_SECRET_KEY` | AWS Secret Key |
-| `S3_ENDPOINT` | S3 Endpoint URL |
-
-**可選環境變數：**
-
-| 變數 | 預設 | 說明 |
-|------|------|------|
-| `PORT` | `8000` | API 監聽 Port（Zeabur 自動設定） |
-| `DB_PATH` | `data/ship_data.db` | SQLite 路徑 |
-| `ARROW_OUTPUT_DIR` | `frontend/public/data` | Arrow 輸出目錄 |
-
-**排程：** 容器內建 cron，每日 07:00（台灣時間）自動執行 S3 匯入 + 清理 14 天前舊資料 + Arrow 產出。首次啟動時若無 Arrow 資料會自動嘗試產出。
-
-## 資料管線
-
-### 軌跡切段策略（方案 D）
-
-| 條件 | 處理 |
-|------|------|
-| 速度 > 45kt | 切斷（GPS 異常 / MMSI 共用） |
-| 穿越台灣本島 | 切斷（多邊形碰撞檢測） |
-| 港內停泊 > 1h（sog ≈ 0） | 切斷（港口圍欄半徑判斷） |
-| AIS 中斷 4~8hr | 前端虛線連接（推測航段） |
-| AIS 中斷 > 8hr | 前端完全斷開 |
-
-### Arrow 輸出
-
-- `trajectory.arrow` — 軌跡動畫用（含切段 segment_id）
-- `positions.arrow` — 密度/六角/熱力圖用（按 10 分鐘幀索引）
-- `ports.geojson` — 277 座港口座標與屬性
-
-## 專案結構
-
-```
-ship-gis/
-├── api/main.py                 # FastAPI 後端
-├── frontend/
-│   └── src/
-│       ├── main.js              # 應用入口
-│       ├── layers/              # deck.gl 圖層（trips/grid/hexagon/heatmap/path/ports）
-│       ├── controls/            # 時間軸、查詢控制
-│       ├── data/                # Arrow 載入與轉換
-│       └── utils/constants.js   # 常數（色彩、船舶類型、閾值）
-├── scripts/
-│   ├── import_to_db.py          # S3 → SQLite
-│   ├── generate_arrow.py        # SQLite → Arrow IPC
-│   └── optimize_db.py           # 資料庫索引優化
-├── docker/
-│   ├── Dockerfile.frontend      # Nginx（Docker Compose 用）
-│   ├── Dockerfile.api           # FastAPI（Docker Compose 用）
-│   ├── Dockerfile.scheduler     # Cron 排程（Docker Compose 用）
-│   └── nginx.conf
-├── Dockerfile                   # Zeabur 統一部署（前端+API+排程）
-├── docker-compose.yml           # 3 服務 + 2 volumes
-├── zeabur.json                  # Zeabur 部署設定
-└── .env.example                 # 環境變數範本
-```
-
-## 船舶類型
-
-漁船、貨船、油輪、客輪、拖船、軍艦、帆船/遊艇、高速船、服務船舶、不明
+A personal project by Migu. Say hello on [Threads](https://www.threads.com/@ianlkl1314).
