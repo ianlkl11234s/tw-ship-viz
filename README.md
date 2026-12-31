@@ -20,7 +20,7 @@ This is an earlier experiment, and it has no public website. To see ships around
 ## Before you use it
 
 - **No ship data is included.** You need your own.
-- **Lines between points are estimates.** A dashed line covers a signal gap of 4 to 8 hours. Longer gaps are left blank.
+- **Lines between points are estimates.** When you show one ship's track, a dashed line covers a signal gap of 4 to 8 hours. Longer gaps are left blank.
 - **Some tracks are cut on purpose.** For example, when the speed is impossibly high or the line would cross Taiwan's main island.
 
 Don't use this app for navigation or safety decisions.
@@ -32,6 +32,14 @@ Don't use this app for navigation or safety decisions.
 | Ship positions | AIS data from Taiwan's Maritime and Port Bureau |
 | Ports | TDX (Ministry of Transportation and Communications) and the Ministry of Agriculture |
 | Base map | CARTO |
+
+## How it works
+
+- **Cut tracks that can't be real**: joining raw points can draw ships across mountains. The script [starts a new track](scripts/generate_arrow.py) when the speed passes 45 knots, the line crosses land, or a ship has stayed in a port for more than an hour.
+- **Fewer points for idle ships**: a stopped ship repeats almost the same position. The script [keeps only the slow points next to movement](scripts/generate_arrow.py), such as arriving and leaving.
+- **Process more than fits in memory at once**: the script [handles one 10-minute step, then one ship, at a time](scripts/generate_arrow.py). It saves the result as Apache Arrow, a compact table format that the browser reads directly.
+- **Smooth playback**: the track data stays on the graphics card, and [each frame changes only the current time](frontend/src/layers/trips.js). The other views [redraw only when the 10-minute step or your filter changes](frontend/src/main.js).
+- **A heat map that fades instead of flashing**: the app keeps [two heat map layers](frontend/src/layers/heatmap.js). It loads the next step into the hidden one, then cross-fades.
 
 ## Run it on your computer
 
